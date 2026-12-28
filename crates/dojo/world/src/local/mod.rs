@@ -19,6 +19,7 @@ use starknet::core::utils::CairoShortStringToFeltError;
 mod artifact_to_local;
 mod resource;
 
+pub use artifact_to_local::casm_class_hash_from_bytes;
 pub use resource::*;
 
 use crate::config::ProfileConfig;

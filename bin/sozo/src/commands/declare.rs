@@ -2,14 +2,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, Context, Result};
-use cairo_lang_starknet_classes::casm_contract_class::CasmContractClass;
-use cairo_lang_starknet_classes::contract_class::ContractClass;
 use clap::Args;
 use dojo_utils::{Declarer, LabeledClass, TransactionResult, TxnConfig};
+use dojo_world::local::casm_class_hash_from_bytes;
 use sozo_ui::SozoUi;
 use starknet::core::types::contract::SierraClass;
 use starknet::core::types::{Felt, FlattenedSierraClass};
-use starknet_api::contract_class::compiled_class_hash::{HashVersion, HashableCompiledClass};
 use tracing::trace;
 
 use super::options::account::AccountOptions;
@@ -158,14 +156,4 @@ fn prepare_class(path: &Path, use_blake2s: bool) -> Result<PreparedClass> {
         .to_string();
 
     Ok(PreparedClass { label, class_hash, casm_class_hash: casm_hash, class: flattened })
-}
-
-fn casm_class_hash_from_bytes(data: &[u8], use_blake2s: bool) -> Result<Felt> {
-    let sierra_class: ContractClass = serde_json::from_slice(data)?;
-    let casm_class = CasmContractClass::from_contract_class(sierra_class, false, usize::MAX)?;
-
-    let hash_version = if use_blake2s { HashVersion::V2 } else { HashVersion::V1 };
-    let hash = casm_class.hash(&hash_version);
-
-    Ok(Felt::from_bytes_be(&hash.0.to_bytes_be()))
 }
