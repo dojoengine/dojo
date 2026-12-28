@@ -91,9 +91,8 @@ impl WorldLocal {
                     continue;
                 }
 
-                if let Ok(sierra) =
-                    serde_json::from_slice::<SierraClass>(std::fs::read(&path)?.as_slice())
-                {
+                let data = fs::read(&path)?;
+                if let Ok(sierra) = serde_json::from_slice::<SierraClass>(&data) {
                     let casm_path = PathBuf::from(
                         path.to_string_lossy()
                             .to_string()
@@ -112,9 +111,8 @@ impl WorldLocal {
 
                     let class_hash = sierra.class_hash()?;
 
-                    // TODO: the casm must also use blake2s?
                     let casm_class_hash =
-                        casm_class_hash_from_sierra_file(&path, use_blake2s_class_hash)?;
+                        casm_class_hash_from_bytes(&data, use_blake2s_class_hash)?;
 
                     let impls = abi
                         .iter()
@@ -472,24 +470,16 @@ build-external-contracts = ["dojo::world::world_contract::world"]
     }
 }
 
-/// Computes the casm class hash from a Sierra file path.
-fn casm_class_hash_from_sierra_file<P: AsRef<Path>>(
-    path: P,
-    use_blake2s_class_hash: bool,
-) -> Result<Felt> {
-    let bytecode_max_size = usize::MAX;
-    let sierra_class: ContractClass =
-        serde_json::from_slice::<ContractClass>(std::fs::read(path)?.as_slice())?;
-    let casm_class =
-        CasmContractClass::from_contract_class(sierra_class, false, bytecode_max_size)?;
+/// Compile a Sierra artifact and compute its CASM hash for the target network.
+/// Keep world migration and standalone declarations on the same compiler and hash selection.
+pub fn casm_class_hash_from_bytes(data: &[u8], use_blake2s: bool) -> Result<Felt> {
+    let class: ContractClass = serde_json::from_slice(data)?;
+    let program = class.extract_sierra_program(false)?;
+    let casm = CasmContractClass::from_contract_class(class, program, false, usize::MAX)?;
+    let hash =
+        if use_blake2s { casm.compiled_class_hash() } else { casm.legacy_compiled_class_hash() };
 
-    use starknet_api::contract_class::compiled_class_hash::{HashVersion, HashableCompiledClass};
-
-    let hash_version = if use_blake2s_class_hash { HashVersion::V2 } else { HashVersion::V1 };
-
-    let hash = casm_class.hash(&hash_version);
-
-    Ok(Felt::from_bytes_be(&hash.0.to_bytes_be()))
+    Ok(Felt::from_bytes_be(&hash.to_bytes_be()))
 }
 
 /// A simple enum to identify the type of resource with their name.
@@ -651,6 +641,45 @@ mod tests {
 
     use super::*;
     use crate::config::NamespaceConfig;
+
+    // Scarb's Sierra for #[starknet::contract] mod Compat { #[storage] struct Storage {} }.
+    // Both releases emit empty CASM. Reference hashes come from the Scarb CASM via starknet.js.
+    fn empty_contract(minor: &str, cairo_minor: &str, cairo_patch: &str) -> Vec<u8> {
+        serde_json::to_vec(&serde_json::json!({
+            "sierra_program": [
+                "0x1", minor, "0x0", "0x2", cairo_minor, cairo_patch, "0x1", "0xff", "0x0", "0x4", "0x0"
+            ],
+            "contract_class_version": "0.1.0",
+            "entry_points_by_type": {"EXTERNAL": [], "L1_HANDLER": [], "CONSTRUCTOR": []},
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn compiles_sierra_1_10_and_1_7_with_both_hash_versions() {
+        let legacy =
+            Felt::from_hex("0x317d3ac2cf840e487b6d0014a75f0cf507dff0bc143c710388e323487089bfa")
+                .unwrap();
+        let current =
+            Felt::from_hex("0x6ee46561691e785d643a8296b9bf08008e432df405a1a4beb6ed784541b571c")
+                .unwrap();
+        for artifact in [empty_contract("0xa", "0x16", "0x0"), empty_contract("0x7", "0xd", "0x1")]
+        {
+            assert_eq!(casm_class_hash_from_bytes(&artifact, false).unwrap(), legacy);
+            assert_eq!(casm_class_hash_from_bytes(&artifact, true).unwrap(), current);
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_sierra_programs() {
+        let future = empty_contract("0xff", "0x16", "0x0");
+        assert!(casm_class_hash_from_bytes(&future, true).is_err());
+        let mut truncated: serde_json::Value = serde_json::from_slice(&future).unwrap();
+        truncated["sierra_program"] = serde_json::json!(["0x1", "0xa"]);
+        assert!(
+            casm_class_hash_from_bytes(&serde_json::to_vec(&truncated).unwrap(), true).is_err()
+        );
+    }
 
     #[test]
     fn test_name_from_impl() {
